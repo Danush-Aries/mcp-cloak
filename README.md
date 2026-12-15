@@ -1,4 +1,4 @@
-# mcp-cloak
+# MCP Cloak — Local secret and PII redaction
 
 **A local, reversible secret & PII redaction proxy for Model Context Protocol (MCP) traffic.**
 
@@ -6,8 +6,7 @@ mcp-cloak sits between an AI agent (the MCP client) and a downstream MCP server,
 intercepting real JSON-RPC messages in both directions. It masks detected secrets
 and PII with stable, **reversible** placeholder tokens (e.g. `⟪EMAIL_1⟫`), records
 every mask in an append-only audit log, and lets you restore the original value
-locally for debugging — so an agent never leaks a real API key or PII to a
-third-party MCP server, and you never lose the ability to see what was hidden.
+locally for debugging — to reduce accidental disclosure to downstream MCP servers. Redaction is pattern-based and cannot guarantee detection of every secret; protect the local audit log.
 
 > Author: **Dhanush Shankar** ([danushankar3@gmail.com](mailto:danushankar3@gmail.com)) · B.Tech CSE '26 · seeking AI-security internships
 > License: MIT · No paid keys, runs fully offline, zero required runtime dependencies.
