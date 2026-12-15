@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import threading
 from pathlib import Path
 from typing import Callable
@@ -53,31 +54,58 @@ class Vault:
         self._counters: dict[str, int] = {}
         self._lock = threading.RLock()
 
-        if self.state_path and self.state_path.exists():
+        if self.state_path is not None:
             self._load()
 
     # --- persistence ------------------------------------------------------
 
     def _load(self) -> None:
         try:
-            data = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            raw = self.state_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
             return
-        self._ph_to_raw = dict(data.get("placeholders", {}))
-        self._raw_to_ph = {v: k for k, v in self._ph_to_raw.items()}
-        self._counters = dict(data.get("counters", {}))
+        try:
+            data = json.loads(raw)
+            mapping = data["placeholders"]
+            counters = data["counters"]
+            if not isinstance(mapping, dict) or not isinstance(counters, dict):
+                raise ValueError
+            if any(type(n) is not int or n < 0 for n in counters.values()):
+                raise ValueError
+            for token, value in mapping.items():
+                if not isinstance(value, str) or not PLACEHOLDER_RE.fullmatch(token):
+                    raise ValueError
+                cls, index = token[1:-1].rsplit("_", 1)
+                if not 1 <= int(index) <= counters.get(cls, 0):
+                    raise ValueError
+            if len(set(mapping.values())) != len(mapping):
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            # Never silently reset a vault or echo its contents on failure.
+            raise ValueError("Invalid vault state. Restore a known-good backup.") from None
+        self._ph_to_raw = mapping
+        self._raw_to_ph = {v: k for k, v in mapping.items()}
+        self._counters = counters
 
     def _persist(self) -> None:
         if not self.state_path:
             return
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         payload = {
             "placeholders": self._ph_to_raw,
             "counters": self._counters,
         }
-        tmp = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.state_path)
+        # Use an exclusive, private file in the same directory for atomic replacement.
+        with tempfile.NamedTemporaryFile(
+            dir=self.state_path.parent, mode="w", encoding="utf-8", delete=False,
+        ) as fh:
+            tmp = Path(fh.name)
+            try:
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+                fh.close()
+                tmp.replace(self.state_path)
+            finally:
+                tmp.unlink(missing_ok=True)
 
     # --- core mapping -----------------------------------------------------
 
@@ -87,12 +115,21 @@ class Vault:
             existing = self._raw_to_ph.get(value)
             if existing is not None:
                 return existing
+            if not re.fullmatch(r"[A-Z0-9_]+", cls):
+                raise ValueError("Invalid placeholder class")
             n = self._counters.get(cls, 0) + 1
             self._counters[cls] = n
             ph = f"{OPEN}{cls}_{n}{CLOSE}"
             self._raw_to_ph[value] = ph
             self._ph_to_raw[ph] = value
-            self._persist()
+            try:
+                self._persist()
+            except Exception:
+                # Do not hand out a token that cannot be recovered after restart.
+                del self._raw_to_ph[value]
+                del self._ph_to_raw[ph]
+                self._counters[cls] = n - 1
+                raise
             return ph
 
     def reveal(self, placeholder: str) -> str | None:
