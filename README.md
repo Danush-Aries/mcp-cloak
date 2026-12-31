@@ -155,8 +155,8 @@ action = "allow"           # leave this field un-masked
 
 ## Audit log format
 
-Append-only JSONL, one masking event per line. It records the class and
-placeholder — **never** the raw secret:
+Each JSONL entry records the class, placeholder, length and request metadata.
+Tool names and request IDs may still contain sensitive information.
 
 ```json
 {"ts":"2026-07-02T10:11:12.001+00:00","direction":"from_downstream","tool":null,"method":null,"rpc_id":2,"class":"EMAIL","placeholder":"⟪EMAIL_1⟫","value_len":17}
@@ -173,13 +173,26 @@ same value always maps to the same token within a session, and masking guarantee
 plus Hypothesis). The map is persisted to `./.mcp-cloak/vault.json` so the
 separate `reveal` process can restore values.
 
+## Protecting local state
+
+Use a dedicated directory owned by your account. On POSIX systems, new vault
+and audit files use mode `0600`, and newly created state directories use
+`0700`. Check the permissions on pre-existing files separately. Keep one
+writer per vault. The command line is omitted from the wrapper startup
+message, but the child process controls its own stderr. Avoid supplying secrets
+as arguments. Treat audit metadata, malformed traffic and stderr as sensitive.
+
+An unreadable or malformed vault stops startup so new mappings cannot silently
+replace existing ones. Keep the original file private, check ownership and
+available disk space, and restore a trusted backup if the data is damaged.
+
 ## Honest limitations
 
 - **The vault file contains real values.** Local restore is only possible because
   the `real ⟷ token` map is stored on disk (`./.mcp-cloak/vault.json`). That file
   is the reversibility trade-off: protect it like any secret store. It is
-  `.gitignore`d by default. If you need one-way redaction, disable persistence /
-  use an enterprise gateway instead.
+  `.gitignore`d by default. The CLI persists state. For in-memory use, construct `Vault()`
+  directly in Python.
 - **Detection is best-effort.** Regex + entropy catch common secret/PII shapes but
   will miss novel formats and can occasionally over- or under-match free text.
   Presidio helps for PII but is not a guarantee. This is a defense-in-depth layer,

@@ -1,13 +1,13 @@
 """Append-only JSONL audit log.
 
-Each masking event is recorded as one JSON line. The log never contains the raw
-secret — only its class, the placeholder token, and its length. This makes the
-audit trail safe to share while still being useful for forensics.
+Masking events record placeholder metadata. Caller-controlled fields such as
+tool names and request IDs may be sensitive. Keep the log private.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,8 +44,9 @@ class AuditLog:
         }
         line = json.dumps(entry, ensure_ascii=False)
         with self._lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("a", encoding="utf-8") as fh:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+            with os.fdopen(os.open(self.path, flags, 0o600), "a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
         return entry
 

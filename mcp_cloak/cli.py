@@ -55,7 +55,7 @@ def cmd_wrap(args: argparse.Namespace) -> int:
     audit = AuditLog(state_dir / "audit.jsonl")
     proxy = Proxy(args.downstream, vault, audit, cfg)
     print(
-        f"[mcp-cloak] wrapping: {' '.join(args.downstream)}  "
+        "[mcp-cloak] wrapping downstream server "
         f"(state={state_dir})",
         file=sys.stderr,
     )
